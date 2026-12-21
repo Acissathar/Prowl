@@ -47,15 +47,35 @@ internal static class EditorOnlyAssemblies
 
         bool Beside(string name) => loaded.TryGetValue(name, out string? path) && IsUnder(path, engineDir) && !(selfContained && ScriptCompiler.IsFrameworkAssembly(name));
 
-        // An extension of the runtime, such as a runtime package's assembly, needs nothing more than a player has.
-        string runtimeName = typeof(Runtime.Application).Assembly.GetName().Name!;
+        // Anything beside the editor that the editor alone pulls in, plus anything beside it that depends on those
+        // (such as editor packages and test hosts).
+        var editor = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        pending.Push(typeof(EditorOnlyAssemblies).Assembly.GetName().Name!);
+        while (pending.TryPop(out string? name))
+        {
+            if (runtime.Contains(name) || !Beside(name) || !editor.Add(name)) continue;
+            foreach (string reference in References(loaded[name])) pending.Push(reference);
+        }
+
         var candidates = loaded.Keys.Where(n => !runtime.Contains(n) && Beside(n)).ToDictionary(n => n, n => References(loaded[n]).ToArray(), StringComparer.OrdinalIgnoreCase);
         for (bool grew = true; grew;)
         {
             grew = false;
             foreach ((string name, string[] references) in candidates)
-                if (!runtime.Contains(name) && references.Contains(runtimeName) && references.All(r => runtime.Contains(r) || !Beside(r)))
-                    grew |= runtime.Add(name);
+                if (!editor.Contains(name) && references.Any(editor.Contains))
+                    grew |= editor.Add(name);
+        }
+
+        // An extension of the runtime (such as a runtime package's assembly) and the non-editor libraries it brings
+        // along (such as Motion or Prowl.Recast) need nothing more than a player has.
+        string runtimeName = typeof(Runtime.Application).Assembly.GetName().Name!;
+        foreach ((string name, string[] references) in candidates)
+            if (!editor.Contains(name) && references.Contains(runtimeName))
+                pending.Push(name);
+        while (pending.TryPop(out string? name))
+        {
+            if (!runtime.Add(name) || !loaded.TryGetValue(name, out string? path)) continue;
+            foreach (string reference in References(path)) pending.Push(reference);
         }
 
         return loaded.Where(a => !runtime.Contains(a.Key) && Beside(a.Key)).ToDictionary(a => a.Key, a => a.Value, StringComparer.OrdinalIgnoreCase);

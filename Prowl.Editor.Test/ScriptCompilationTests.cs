@@ -92,6 +92,20 @@ public class ScriptCompilationTests : EditorTestHarness
     }
 
     [Fact]
+    public void RuntimePackagesWithExtraLibraries_AreAvailableToGameScripts_WhileEditorPackagesStayHidden()
+    {
+        foreach (string runtimeAssembly in new[] { "Prowl.Animation", "Motion", "Prowl.Navigation", "Prowl.Recast" })
+            Assert.False(EditorOnlyAssemblies.Contains(runtimeAssembly), $"{runtimeAssembly} should be available to game scripts.");
+
+        foreach (string editorAssembly in new[] { "Prowl.Editor", "Origami", "Prowl.Animation.Editor", "Prowl.Lightmapper", "Photonic" })
+            Assert.True(EditorOnlyAssemblies.Contains(editorAssembly), $"{editorAssembly} should stay editor-only.");
+
+        WriteScript("UsesAnimation.cs", "using Prowl.Runtime; public class UsesAnimation { public Animator? Body; }");
+        ScriptCompiler.CompileResult result = ScriptCompiler.CompileAll(Project);
+        Assert.True(result.Success, result.Errors);
+    }
+
+    [Fact]
     public void EditorAssembly_IsNotShippedInBuild()
     {
         WriteScript("PlayComponent.cs", "using Prowl.Runtime; public class PlayComponent : Component { }");
