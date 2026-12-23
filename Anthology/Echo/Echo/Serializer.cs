@@ -71,6 +71,7 @@ public static class Serializer
     public static void ClearCache()
     {
         s_formatCache.Clear();
+        DictionaryFormat.ClearCache();
         ReflectionUtils.ClearCache();
         TypeNameRegistry.ClearCache();
     }
