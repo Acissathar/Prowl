@@ -2,20 +2,20 @@
 // Licensed under the MIT License. See the LICENSE file in the project root for details.
 
 using System.Collections;
+using System.Diagnostics.CodeAnalysis;
 
 namespace Prowl.Echo.Formatters;
 
 internal sealed class StackFormat : ISerializationFormat
 {
-    public bool CanHandle(Type type) =>
-        type.IsGenericType && type.GetGenericTypeDefinition() == typeof(Stack<>);
+    public bool CanHandle(Type type) => CollectionReferences.CanHandleGenericBase(type, typeof(Stack<>));
 
     public EchoObject Serialize(Type? targetType, object value, SerializationContext context)
     {
         EchoObject? reference = CollectionReferences.TryWriteReference(value, context, out int id);
         if (reference != null) return reference;
 
-        Type elementType = targetType!.GetGenericArguments()[0];
+        Type elementType = CollectionReferences.GetBaseElementType(targetType!, typeof(Stack<>));
         var stack = (IEnumerable)value;
         List<EchoObject> tags = [];
 
@@ -30,19 +30,22 @@ internal sealed class StackFormat : ISerializationFormat
         return CollectionReferences.WrapListBody(new EchoObject(tags), id);
     }
 
+    [DynamicDependency("Clear", typeof(Stack<>))]
     public object? Deserialize(EchoObject value, Type targetType, SerializationContext context)
     {
-        if (CollectionReferences.TryReadReference(value, context, out object? existing))
+        // Legacy saves store Stack subclasses as plain objects; Stack<T> does not implement ICollection<T>.
+        if (!CollectionReferences.TryReadListOrFallback(value, targetType, context, !CollectionReferences.IsExactGeneric(targetType, typeof(Stack<>)), out object? existing, out List<EchoObject>? items))
             return existing;
 
-        Type elementType = targetType.GetGenericArguments()[0];
-        dynamic stack = Activator.CreateInstance(targetType)
-            ?? throw new InvalidOperationException($"Failed to create instance of type: {targetType}");
+        Type elementType = CollectionReferences.GetBaseElementType(targetType, typeof(Stack<>));
+        dynamic? stack = CollectionReferences.TryCreateInstance(targetType, context);
+        if (stack == null) return null;
         CollectionReferences.Register(value, stack, context);
+        stack.Clear();
 
         // Process elements in order - they were serialized in reverse,
         // so this will maintain proper order
-        foreach (EchoObject tag in CollectionReferences.ListItems(value))
+        foreach (EchoObject tag in items)
         {
             object? item = Serializer.Deserialize(tag, elementType, context);
             stack.Push((dynamic?)item);
