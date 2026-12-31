@@ -157,7 +157,7 @@ internal sealed class SplinePath
 
 /// <summary>
 /// Lays a road, track, river or moat along a curve over the terrain it is placed under, without altering the terrain's
-/// own data: shapes the ground, paints it and clears the grass from it. Each point's height is the height of the path.
+/// own data: shapes the ground, paints it and clears the grass and trees from it. Each point's height is the height of the path.
 /// </summary>
 [AddComponentMenu("Terrain/Path Stamp")]
 [ComponentIcon("\uf018")] // Road
@@ -219,6 +219,12 @@ public class TerrainSplineStamp : TerrainStampBase
 
     [Tooltip("How many metres the grass takes to grow back in on each side.")]
     public float ClearDetailsFalloff = 2f;
+
+    [Tooltip("Clears trees along the path.")]
+    public bool ClearTrees;
+
+    [Tooltip("Width in metres of the strip cleared of trees.")]
+    public float ClearTreesWidth = 12f;
 
     // Kept until the path changes, as it is asked for every frame, along with the place it is measured from
     [NonSerialized] private SplinePath? _path;
@@ -292,7 +298,7 @@ public class TerrainSplineStamp : TerrainStampBase
 
     internal static float WidthOf(TerrainSplinePoint point) => MathF.Max(point.WidthScale, 0f);
 
-    /// <summary>The most metres to either side of its middle the path changes the ground, its paint or its grass.</summary>
+    /// <summary>The most metres to either side of its middle the path changes the ground, its paint, its grass or its trees.</summary>
     public float GetReach()
     {
         float widest = 0f, reach = 0f;
@@ -304,6 +310,8 @@ public class TerrainSplineStamp : TerrainStampBase
             reach = MathF.Max(reach, GetReach(HalfOf(PaintWidth), widest, FadeOf(PaintFalloff)));
         if (ClearDetails)
             reach = MathF.Max(reach, GetReach(HalfOf(ClearDetailsWidth), widest, FadeOf(ClearDetailsFalloff)));
+        if (ClearTrees)
+            reach = MathF.Max(reach, GetReach(HalfOf(ClearTreesWidth), widest, 0f));
         return reach;
     }
 
@@ -339,6 +347,11 @@ public class TerrainSplineStamp : TerrainStampBase
         if (ClearDetails && grid.Details > 0 && TryGetStrip(grid, path, ClearDetailsWidth, ClearDetailsFalloff, 1f, out StampFootprint cleared))
         {
             set.Details.Add(new DetailEval(Cover(cleared), TerrainDetailStampMode.ClearAll, Prototype: 0, Density: 0f, Strength: 1f, RequiredLayer: -1));
+            changes = true;
+        }
+        if (ClearTrees && ClearTreesWidth > 0f && TryGetStrip(grid, path, ClearTreesWidth, 0f, 1f, out StampFootprint clearedTrees))
+        {
+            set.TreeClears.Add(clearedTrees);
             changes = true;
         }
         return changes;

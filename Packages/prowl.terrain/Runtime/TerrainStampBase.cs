@@ -57,6 +57,7 @@ internal sealed class StampSet
     public readonly List<SplatEval> Splats = [];
     public readonly List<HoleEval> Holes = [];
     public readonly List<DetailEval> Details = [];
+    public readonly List<StampFootprint> TreeClears = [];
 
     public void Clear()
     {
@@ -64,6 +65,7 @@ internal sealed class StampSet
         Splats.Clear();
         Holes.Clear();
         Details.Clear();
+        TreeClears.Clear();
     }
 }
 

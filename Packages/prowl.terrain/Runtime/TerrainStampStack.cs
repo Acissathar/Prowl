@@ -204,7 +204,10 @@ internal sealed class TerrainStampStack : IDisposable
     private readonly List<SplatEval> _overSplats = [];
     private readonly List<HoleEval> _overHoles = [];
     private readonly List<DetailEval> _overDetails = [];
+    private readonly List<TerrainTree> _trees = [];
+    private readonly List<TerrainTree> _composedTrees = [];
     private bool _heightsWritten;
+    private bool _treesWritten;
     private long _lastChange;
 
     public TerrainStampStack(TerrainData data)
@@ -256,6 +259,7 @@ internal sealed class TerrainStampStack : IDisposable
         FindDirty(_applied.Holes, _next.Holes, grid, _cut);
         FindDirty(_applied.Details, _next.Details, grid, _grown);
         AddReached(_next.Details, _painted, static stamp => stamp.RequiredLayer >= 0, _grown);
+        bool treeClearsChanged = !CollectionsMarshal.AsSpan(_applied.TreeClears).SequenceEqual(CollectionsMarshal.AsSpan(_next.TreeClears));
         _surface.Clear();
         _surface.Add(_painted);
         _surface.Add(_cut);
@@ -263,7 +267,8 @@ internal sealed class TerrainStampStack : IDisposable
         (_applied, _next) = (_next, _applied);
         _baseHeights.Clear();
         _baseSurface.Clear();
-        if (_raised.IsEmpty && _surface.IsEmpty)
+        bool treesChanged = treeClearsChanged && ApplyTrees(_applied.TreeClears, baseChanged: false);
+        if (_raised.IsEmpty && _surface.IsEmpty && !treesChanged)
             return false;
 
         // Until a height stamp has applied, the ground follows the base's heights by itself
@@ -305,6 +310,14 @@ internal sealed class TerrainStampStack : IDisposable
             Base.ApplyHeightRegion(heights.I0, heights.J0, heights.I1, heights.J1, raised, bakeOcclusion: true);
         if (!surface.IsEmpty)
             painted.ApplyTo(Base);
+        if (stamps.TreeClears.Count > 0)
+        {
+            IReadOnlyList<TerrainTree> source = Base.Trees;
+            // SetTrees copies the sequence under lock before raising TreesChanged, so reusing _trees is safe
+            FilterTrees(source, stamps.TreeClears, _trees);
+            if (_trees.Count < source.Count)
+                Base.SetTrees(_trees);
+        }
     }
 
     public void Dispose()
@@ -388,7 +401,65 @@ internal sealed class TerrainStampStack : IDisposable
             _baseHeights.Add(cells);
     }
 
-    private void OnBaseTreesChanged() => Composed.SetTrees(Base.Trees);
+    private void OnBaseTreesChanged() => ApplyTrees(_applied.TreeClears, baseChanged: true);
+
+    private bool ApplyTrees(List<StampFootprint> clears, bool baseChanged)
+    {
+        if (clears.Count == 0 && !baseChanged && !_treesWritten)
+            return false;
+        IReadOnlyList<TerrainTree> source = Base.Trees;
+        if (clears.Count == 0)
+        {
+            bool same = !baseChanged && source is TerrainTree[] raw && CollectionsMarshal.AsSpan(_composedTrees).SequenceEqual(raw);
+            _treesWritten = false;
+            _composedTrees.Clear();
+            if (same)
+                return false;
+            Composed.SetTrees(source);
+            return true;
+        }
+
+        FilterTrees(source, clears, _trees);
+        if (!baseChanged && !_treesWritten && _trees.Count == source.Count)
+            return false;
+        if (_treesWritten && CollectionsMarshal.AsSpan(_trees).SequenceEqual(CollectionsMarshal.AsSpan(_composedTrees)))
+            return false;
+
+        _composedTrees.Clear();
+        _composedTrees.AddRange(_trees);
+        _treesWritten = true;
+        Composed.SetTrees(_trees);
+        return true;
+    }
+
+    private static void FilterTrees(IReadOnlyList<TerrainTree> source, List<StampFootprint> clears, List<TerrainTree> kept)
+    {
+        kept.Clear();
+        for (int i = 0; i < source.Count; i++)
+        {
+            TerrainTree tree = source[i];
+            if (!IsTreeCleared(tree, clears))
+                kept.Add(tree);
+        }
+    }
+
+    private static bool IsTreeCleared(in TerrainTree tree, List<StampFootprint> clears)
+    {
+        float x = (float)tree.Position.X, z = (float)tree.Position.Z;
+        for (int i = 0; i < clears.Count; i++)
+        {
+            StampFootprint strip = clears[i];
+            if (strip.Path is { } path)
+            {
+                float reach = strip.ReachOf(path);
+                if (x < path.Min.X - reach || x > path.Max.X + reach || z < path.Min.Y - reach || z > path.Max.Y + reach)
+                    continue;
+            }
+            if (strip.ComputeWeight(strip.Locate(x, z, out _)) > 0f)
+                return true;
+        }
+        return false;
+    }
 
     #endregion
 

@@ -255,7 +255,7 @@ public class TerrainComponent : Component, IRenderSync, IRaycastRenderer
         StampGrid grid = TerrainStampStack.GridOf(data, Transform.Position);
         StampSet scratch = new();
         foreach (TerrainStampBase stamp in _activeStamps)
-            if (candidates.Contains(stamp) && stamp.Snapshot(grid, scratch))
+            if (candidates.Contains(stamp) && SnapshotForBake(stamp, grid, data, scratch))
                 result.Add(stamp);
     }
 
@@ -270,7 +270,7 @@ public class TerrainComponent : Component, IRenderSync, IRaycastRenderer
         bool any = false;
         foreach (TerrainStampBase stamp in _activeStamps)
         {
-            if (!stamps.Contains(stamp) || !stamp.Snapshot(grid, baked))
+            if (!stamps.Contains(stamp) || !SnapshotForBake(stamp, grid, data, baked))
                 continue;
             stamp.Enabled = false;
             any = true;
@@ -278,6 +278,24 @@ public class TerrainComponent : Component, IRenderSync, IRaycastRenderer
         _stamps.BakeToBase(baked);
         SyncStamps(loadImages: true, bakeOcclusion: true);
         return any;
+    }
+
+    private static bool SnapshotForBake(TerrainStampBase stamp, in StampGrid grid, TerrainData data, StampSet target)
+    {
+        int heights = target.Heights.Count, splats = target.Splats.Count, holes = target.Holes.Count, details = target.Details.Count, treeClears = target.TreeClears.Count;
+        if (!stamp.Snapshot(grid, target))
+            return false;
+        bool onlyTrees = target.TreeClears.Count > treeClears
+            && target.Heights.Count == heights
+            && target.Splats.Count == splats
+            && target.Holes.Count == holes
+            && target.Details.Count == details;
+        if (onlyTrees && data.TreePrototypes.Count == 0 && data.Terrain.Trees.Count == 0)
+        {
+            target.TreeClears.RemoveRange(treeClears, target.TreeClears.Count - treeClears);
+            return false;
+        }
+        return true;
     }
 
     /// <summary>

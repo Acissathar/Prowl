@@ -73,6 +73,15 @@ internal static class TerrainSplineStampEditor
             rows.Number("Clear Falloff (m)", nameof(stamp.ClearDetailsFalloff), stamp.ClearDetailsFalloff, v => stamp.ClearDetailsFalloff = MathF.Max(v, 0f));
         });
 
+        TerrainStampGUI.DrawPart(paper, $"{id}_trees", stamp, TerrainTab.Trees, () =>
+        {
+            StampRows treeRows = new(paper, $"{id}_trees", stamp, stamp);
+            EditorGUI.SectionHeader(paper, $"{id}_treesh", "Trees");
+            treeRows.Toggle("Clear Trees", nameof(stamp.ClearTrees), stamp.ClearTrees, v => stamp.ClearTrees = v);
+            if (!stamp.ClearTrees) return;
+            treeRows.Number("Clear Width (m)", nameof(stamp.ClearTreesWidth), stamp.ClearTreesWidth, v => stamp.ClearTreesWidth = MathF.Max(v, 0f));
+        });
+
         DrawPoints(paper, $"{id}_points", stamp);
     }
 

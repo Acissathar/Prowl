@@ -81,16 +81,17 @@ internal sealed record TerrainStampPreset(string Name, string Tooltip, IOrigamiI
         return stamp;
     });
 
-    public static readonly TerrainStampPreset Road = new("Road", "Levels a road along a curve, painted and clear of grass.", EditorIcons.Road_I, (go, terrain) =>
+    public static readonly TerrainStampPreset Road = new("Road", "Levels a road along a curve, painted and clear of grass and trees.", EditorIcons.Road_I, (go, terrain) =>
     {
         TerrainSplineStamp stamp = Curved(go);
         stamp.PaintLayer = terrain.IsValid() && terrain.Data is { } d && d.IsValid() && d.LayerCount > 1;
         stamp.LayerIndex = TerrainStampCommands.FindLayer(terrain, 1, "road", "gravel");
         stamp.ClearDetails = true;
+        stamp.ClearTrees = true;
         return stamp;
     });
 
-    public static readonly TerrainStampPreset River = new("River", "Carves a river bed along a curve, clear of grass.", EditorIcons.Water_I, (go, _) =>
+    public static readonly TerrainStampPreset River = new("River", "Carves a river bed along a curve, clear of grass and trees.", EditorIcons.Water_I, (go, _) =>
     {
         TerrainSplineStamp stamp = Curved(go);
         stamp.HeightBlendMode = TerrainStampBlendMode.Min;
@@ -99,6 +100,8 @@ internal sealed record TerrainStampPreset(string Name, string Tooltip, IOrigamiI
         stamp.HeightOffset = -4f;
         stamp.ClearDetails = true;
         stamp.ClearDetailsWidth = 12f;
+        stamp.ClearTrees = true;
+        stamp.ClearTreesWidth = 16f;
         return stamp;
     });
 
@@ -658,12 +661,8 @@ internal static class TerrainStampCommands
                 return "This stamp's mask image is missing. Pick another one, or none.";
             case TerrainSplineStamp { Points.Count: < 2 }:
                 return "Add at least two points for the path to run between.";
-            case TerrainSplineStamp path when !path.AffectHeight && (!path.PaintLayer || data.LayerCount < 2) && (!path.ClearDetails || data.DetailPrototypes.Count == 0):
-                return !path.AffectHeight && !path.PaintLayer && !path.ClearDetails
-                    ? "Turn on shaping, painting or clearing grass for this path to change anything."
-                    : path.PaintLayer && data.LayerCount < 2 && (!path.ClearDetails || data.DetailPrototypes.Count == 0)
-                        ? "The terrain has only one material layer, so there is nothing to paint over it. Add another in its Paint tab."
-                        : "The terrain has no grass or details to clear. Add one in its Details tab.";
+            case TerrainSplineStamp path when WhySplineNoEffect(path, data) is { } reason:
+                return reason;
             case TerrainSplatStamp when data.LayerCount < 2:
                 return "The terrain has only one material layer, so there is nothing to paint over it. Add another in its Paint tab.";
             case TerrainDetailStamp when data.DetailPrototypes.Count == 0:
@@ -688,6 +687,23 @@ internal static class TerrainStampCommands
             Float3 c = terrain.Transform.Position;
             float s = terrain.TerrainSize;
             return b.Max.X >= c.X && b.Max.Z >= c.Z && b.Min.X <= c.X + s && b.Min.Z <= c.Z + s;
+        }
+
+        static string? WhySplineNoEffect(TerrainSplineStamp path, TerrainData data)
+        {
+            if (path.AffectHeight) return null;
+            if (path.PaintLayer && data.LayerCount >= 2) return null;
+            if (path.ClearDetails && data.DetailPrototypes.Count > 0) return null;
+            if (path.ClearTrees && path.ClearTreesWidth > 0f && (data.TreePrototypes.Count > 0 || data.Terrain.Trees.Count > 0)) return null;
+            if (!path.PaintLayer && !path.ClearDetails && !path.ClearTrees)
+                return "Turn on shaping, painting, or clearing grass or trees for this path to change anything.";
+            if (path.PaintLayer && data.LayerCount < 2)
+                return "The terrain has only one material layer, so there is nothing to paint over it. Add another in its Paint tab.";
+            if (path.ClearDetails && data.DetailPrototypes.Count == 0)
+                return "The terrain has no grass or details to clear. Add one in its Details tab.";
+            return !(path.ClearTreesWidth > 0f)
+                ? "Set a tree clear width above 0 for this path to clear trees."
+                : "The terrain has no trees to clear. Add one in its Trees tab.";
         }
     }
 

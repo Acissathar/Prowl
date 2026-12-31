@@ -329,6 +329,7 @@ public class TerrainEditor : CustomEditor
             TerrainTab.Paint => "paint",
             TerrainTab.Holes => "holes",
             TerrainTab.Details => "details",
+            TerrainTab.Trees => "trees",
             _ => "sculpts",
         };
         DrawBanner(paper, id, font, EditorTheme.Blue400, $"{active} non-destructive {(active == 1 ? "stamp" : "stamps")} active over base {covered}", () =>
@@ -437,7 +438,7 @@ public class TerrainEditor : CustomEditor
                     TerrainStampCommands.FindSibling(_stamps, i, -1), TerrainStampCommands.FindSibling(_stamps, i, 1), noEffect);
             }
         }
-        DrawCaption(paper, $"{id}_cap", font, "Heights apply first, then paint, holes and grass. Within each, top to bottom.");
+        DrawCaption(paper, $"{id}_cap", font, "Heights apply first, then paint, holes, grass and trees. Within each, top to bottom.");
 
         if (selected.IsNotValid())
             return;

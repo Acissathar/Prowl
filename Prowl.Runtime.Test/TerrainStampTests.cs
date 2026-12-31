@@ -1616,6 +1616,163 @@ public class TerrainStampTests : RuntimeTestBase
     }
 
     [Fact]
+    public void SplineStamp_ClearTrees_FiltersNonDestructively_RespectsWidthScale_AndZeroAllocAtRest()
+    {
+        (Scene scene, TerrainComponent terrain, TerrainData data) = CreateFlatTerrain(64f, 100f, 65);
+        data.TreePrototypes.Add(new TreePrototype());
+        // Inside base half-width (6m), inside widened middle (half-width 12m), outside both
+        TreeInstance near = new() { Position = new Float2(8f / 64f, 36f / 64f) };
+        TreeInstance widened = new() { Position = new Float2(32f / 64f, 42f / 64f) };
+        TreeInstance outside = new() { Position = new Float2(32f / 64f, 46f / 64f) };
+        data.AddTrees([near, widened, outside]);
+
+        TerrainSplineStamp road = AddPath(terrain, new Float3(8f, 0f, 32f), new Float3(32f, 0f, 32f), new Float3(56f, 0f, 32f));
+        road.AffectHeight = false;
+        road.ClearTrees = true;
+        road.ClearTreesWidth = 12f;
+        road.Points[1].WidthScale = 2f;
+
+        Assert.Equal(12f, road.GetReach(), 3);
+        Update(scene);
+        Assert.Equal(3, data.Trees.Count);
+        GTerrain ground = Effective(terrain);
+        Assert.Single(ground.Trees);
+        Assert.Equal(46.0, ground.Trees[0].Position.Z, 2);
+        AssertRests(terrain);
+
+        // Zero width clears nothing and restores all base trees
+        road.ClearTreesWidth = 0f;
+        Assert.True(terrain.SyncStamps(loadImages: false, bakeOcclusion: false));
+        Assert.Equal(3, ground.Trees.Count);
+
+        road.ClearTreesWidth = 12f;
+        Assert.True(terrain.SyncStamps(loadImages: false, bakeOcclusion: false));
+        Assert.Single(ground.Trees);
+
+        // Moving the path restores previously cleared trees
+        road.Transform.LocalPosition = new Float3(0f, 0f, -20f);
+        Assert.True(terrain.SyncStamps(loadImages: false, bakeOcclusion: false));
+        Assert.Equal(3, ground.Trees.Count);
+
+        road.Transform.LocalPosition = Float3.Zero;
+        Assert.True(terrain.SyncStamps(loadImages: false, bakeOcclusion: false));
+        Assert.Single(ground.Trees);
+
+        // Toggling ClearTrees off restores trees without touching Base
+        road.ClearTrees = false;
+        Assert.True(terrain.SyncStamps(loadImages: false, bakeOcclusion: false));
+        Assert.Equal(3, ground.Trees.Count);
+        Assert.Equal(3, data.Trees.Count);
+
+        road.ClearTrees = true;
+        Assert.True(terrain.SyncStamps(loadImages: false, bakeOcclusion: false));
+        Assert.Single(ground.Trees);
+
+        // Disabling the stamp restores trees immediately
+        road.Enabled = false;
+        Update(scene);
+        Assert.Equal(3, Effective(terrain).Trees.Count);
+        Assert.Equal(3, data.Trees.Count);
+    }
+
+    [Fact]
+    public void SplineStamp_ClearTrees_FiltersLiveBaseTreeEdits()
+    {
+        (Scene scene, TerrainComponent terrain, TerrainData data) = CreateFlatTerrain(64f, 100f, 65);
+        TerrainSplineStamp road = AddPath(terrain, new Float3(6f, 0f, 32f), new Float3(58f, 0f, 32f));
+        road.AffectHeight = false;
+        road.ClearTrees = true;
+        road.ClearTreesWidth = 10f;
+        Update(scene);
+
+        // Even with no prototypes yet, base trees added inside the strip stay hidden on EffectiveTerrain
+        data.AddTree(new TreeInstance { Position = new Float2(32f / 64f, 34f / 64f) });
+        data.AddTree(new TreeInstance { Position = new Float2(32f / 64f, 50f / 64f) });
+        Assert.Equal(2, data.Trees.Count);
+        GTerrain ground = Effective(terrain);
+        Assert.Single(ground.Trees);
+        Assert.Equal(50.0, ground.Trees[0].Position.Z, 2);
+
+        road.Enabled = false;
+        Update(scene);
+        Assert.Equal(2, Effective(terrain).Trees.Count);
+    }
+
+    [Fact]
+    public void SplineStamp_ClearTrees_BakeRemovesBaseTrees_AndSkipsWhenTerrainHasNoTrees()
+    {
+        (Scene scene, TerrainComponent terrain, TerrainData data) = CreateFlatTerrain(64f, 100f, 65);
+        TerrainSplineStamp clearOnly = AddPath(terrain, new Float3(6f, 0f, 32f), new Float3(58f, 0f, 32f));
+        clearOnly.AffectHeight = false;
+        clearOnly.ClearTrees = true;
+        clearOnly.ClearTreesWidth = 12f;
+        Update(scene);
+
+        // No prototypes and no trees: baking refuses and keeps stamp enabled
+        Assert.False(BakeAll(terrain));
+        Assert.True(clearOnly.Enabled);
+
+        data.AddTrees([
+            new TreeInstance { Position = new Float2(32f / 64f, 32f / 64f) },
+            new TreeInstance { Position = new Float2(32f / 64f, 50f / 64f) },
+        ]);
+        Update(scene);
+        Assert.Single(Effective(terrain).Trees);
+
+        Assert.True(BakeAll(terrain));
+        Assert.False(clearOnly.Enabled);
+        Assert.Single(data.Trees);
+        Assert.Equal(50f / 64f, data.Trees[0].Position.Y, 3);
+        Assert.Single(Effective(terrain).Trees);
+
+        // Height + ClearTrees stamp still bakes height when no prototypes or trees exist
+        data.SetTrees([]);
+        TerrainSplineStamp heightAndTrees = AddPath(terrain, new Float3(6f, 10f, 32f), new Float3(58f, 10f, 32f));
+        heightAndTrees.AffectHeight = heightAndTrees.ClearTrees = true;
+        Assert.True(BakeAll(terrain));
+        Assert.False(heightAndTrees.Enabled);
+        Assert.Equal(10f, data.GetHeight(32, 32), 1);
+    }
+
+    [Fact]
+    public void SplineStamp_ClearTrees_OverlappingAndRebuild_StayConsistent()
+    {
+        (Scene scene, TerrainComponent terrain, TerrainData data) = CreateFlatTerrain(64f, 100f, 65);
+        terrain.Transform.Position = new Float3(100f, 0f, -50f);
+        data.AddTrees([
+            new TreeInstance { Position = new Float2(32f / 64f, 32f / 64f) },
+            new TreeInstance { Position = new Float2(32f / 64f, 54f / 64f) },
+        ]);
+        TerrainSplineStamp a = AddPath(terrain, new Float3(6f, 0f, 32f), new Float3(58f, 0f, 32f));
+        TerrainSplineStamp b = AddPath(terrain, new Float3(32f, 0f, 6f), new Float3(32f, 0f, 58f));
+        a.AffectHeight = b.AffectHeight = false;
+        a.ClearTrees = b.ClearTrees = true;
+        a.ClearTreesWidth = b.ClearTreesWidth = 10f;
+        Update(scene);
+        Assert.Empty(Effective(terrain).Trees);
+
+        // Disabling one overlapping path keeps trees under the other cleared
+        a.Enabled = false;
+        Update(scene);
+        Assert.Empty(Effective(terrain).Trees);
+
+        // Rebuilding TerrainData re-filters the new package's trees under active stamps
+        data.AddLayer(new TerrainLayer());
+        Assert.Empty(Effective(terrain).Trees);
+
+        b.Enabled = false;
+        Update(scene);
+        Assert.Equal(2, Effective(terrain).Trees.Count);
+    }
+
+    private static GTerrain Effective(TerrainComponent terrain)
+    {
+        GTerrain? ground = terrain.EffectiveTerrain;
+        Assert.NotNull(ground);
+        return ground;
+    }
+
+    [Fact]
     public void SplineStamp_AppliesInHierarchyOrder_WithEveryOtherKind()
     {
         (Scene scene, TerrainComponent terrain, _) = CreateFlatTerrain(64f, 100f, 65);

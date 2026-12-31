@@ -44,6 +44,7 @@ internal sealed class TerrainStampPreview
     /// <summary>Dark whatever the editor's theme, as the ground behind can be any color.</summary>
     internal static Color32 LabelBackdrop { get; } = new(14, 16, 22, 205);
     private static readonly Color32 s_labelInk = new(240, 243, 248, 255);
+    private static readonly Color32 s_treeClearColor = new(163, 230, 53, 200);
 
     // How far a label moves from what it names before a line leads back to it, in pixels
     private const float LeaderFrom = 24f;
@@ -391,6 +392,8 @@ internal sealed class TerrainStampPreview
             DrawSides(draw, terrain, count, middle.IsClosed, path.PaintWidth * 0.5f, path.PaintFalloff, EditorTheme.WithAlpha(EditorTheme.Amber400, 200), 1.5f);
         if (path.ClearDetails && Shows(TerrainTab.Details))
             DrawSides(draw, terrain, count, middle.IsClosed, path.ClearDetailsWidth * 0.5f, path.ClearDetailsFalloff, EditorTheme.WithAlpha(EditorTheme.Green400, 200), 1.5f);
+        if (path.ClearTrees && path.ClearTreesWidth > 0f && Shows(TerrainTab.Trees))
+            DrawSides(draw, terrain, count, middle.IsClosed, path.ClearTreesWidth * 0.5f, 0f, s_treeClearColor, 1.5f);
         if (path.AffectHeight)
         {
             DrawSides(draw, terrain, count, middle.IsClosed, half, path.BankFalloff, soft, 1.5f);

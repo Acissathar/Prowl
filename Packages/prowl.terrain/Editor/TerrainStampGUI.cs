@@ -34,7 +34,7 @@ internal static class TerrainStampGUI
     private static (Guid Stamp, TerrainTab Part, long Frame) s_hovered;
 
     /// <summary>
-    /// The path whose paint or grass settings are under the cursor in an inspector, and which of the two as the tab for it.
+    /// The path whose paint, grass or tree settings are under the cursor in an inspector, and which one as the tab for it.
     /// Holds as long as <see cref="TerrainEditor.HoveredStamp"/> does.
     /// </summary>
     internal static (Guid Stamp, TerrainTab Part) HoveredPart => Time.FrameCount <= s_hovered.Frame + 1 ? (s_hovered.Stamp, s_hovered.Part) : default;
@@ -69,6 +69,7 @@ internal static class TerrainStampGUI
         TerrainTab.Paint => stamp is TerrainSplatStamp or TerrainSplineStamp { PaintLayer: true },
         TerrainTab.Holes => stamp is TerrainHoleStamp,
         TerrainTab.Details => stamp is TerrainDetailStamp or TerrainSplineStamp { ClearDetails: true },
+        TerrainTab.Trees => stamp is TerrainSplineStamp { ClearTrees: true, ClearTreesWidth: > 0f },
         _ => false,
     };
 
@@ -191,7 +192,7 @@ internal static class TerrainStampGUI
             TerrainEditor.DrawBanner(paper, id, font, EditorTheme.Amber400, $"{lost:0.#} m of this is below the terrain's floor and gets cut flat. Raise the ground or dig less.", null);
     }
 
-    /// <summary>Draws the settings of a path's paint or grass, whose edges the scene view shows while the cursor is over them.</summary>
+    /// <summary>Draws the settings of a path's paint, grass or trees, whose edges the scene view shows while the cursor is over them.</summary>
     public static void DrawPart(Paper paper, string id, TerrainSplineStamp path, TerrainTab part, Action draw)
     {
         using (paper.Column(id).Width(UnitValue.StretchOne).Height(UnitValue.Auto).Enter())

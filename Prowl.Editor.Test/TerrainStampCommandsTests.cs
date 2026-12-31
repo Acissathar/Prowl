@@ -576,7 +576,7 @@ public class TerrainStampCommandsTests : EditorTestHarness
                 Draw(paper, new TerrainStampEditor(), stamp);
                 stamp.GameObject.SetParent(_terrain.GameObject, worldPositionStays: true);
             }
-            foreach (TerrainTab other in new[] { TerrainTab.Height, TerrainTab.Paint, TerrainTab.Holes, TerrainTab.Details })
+            foreach (TerrainTab other in new[] { TerrainTab.Height, TerrainTab.Paint, TerrainTab.Holes, TerrainTab.Details, TerrainTab.Trees })
             {
                 TerrainEditor.ActiveTab = other;
                 Draw(paper, new TerrainEditor(), _terrain);
@@ -642,9 +642,9 @@ public class TerrainStampCommandsTests : EditorTestHarness
         }
         if (stamp is TerrainSplineStamp path)
         {
-            yield return () => (path.AffectHeight, path.PaintLayer, path.ClearDetails) = (true, true, true);
+            yield return () => (path.AffectHeight, path.PaintLayer, path.ClearDetails, path.ClearTrees) = (true, true, true, true);
             yield return () => TerrainSplineSceneEditor.Pick(path, 1);
-            yield return () => (path.AffectHeight, path.PaintLayer, path.ClearDetails, path.Loop) = (false, false, false, true);
+            yield return () => (path.AffectHeight, path.PaintLayer, path.ClearDetails, path.ClearTrees, path.Loop) = (false, false, false, false, true);
             yield return path.Points.Clear;
         }
     }
@@ -1152,8 +1152,18 @@ public class TerrainStampCommandsTests : EditorTestHarness
         Assert.NotNull(TerrainStampCommands.WhyNoEffect(mesh));
 
         TerrainSplineStamp road = AddPath(TerrainStampPreset.Road);
-        (road.AffectHeight, road.PaintLayer, road.ClearDetails) = (false, false, false);
+        (road.AffectHeight, road.PaintLayer, road.ClearDetails, road.ClearTrees) = (false, false, false, false);
         Assert.NotNull(TerrainStampCommands.WhyNoEffect(road));
+        road.ClearTrees = true;
+        Assert.NotNull(TerrainStampCommands.WhyNoEffect(road));
+        _data.TreePrototypes.Add(new TreePrototype());
+        Assert.Null(TerrainStampCommands.WhyNoEffect(road));
+        road.ClearTreesWidth = 0f;
+        Assert.NotNull(TerrainStampCommands.WhyNoEffect(road));
+        road.ClearTreesWidth = 12f;
+        _data.TreePrototypes.Clear();
+        _data.AddTree(new TreeInstance { Position = new Float2(0.5f, 0.5f) });
+        Assert.Null(TerrainStampCommands.WhyNoEffect(road));
         road.Points.RemoveRange(1, 2);
         Assert.NotNull(TerrainStampCommands.WhyNoEffect(road));
 
@@ -1318,6 +1328,108 @@ public class TerrainStampCommandsTests : EditorTestHarness
         Float3 middle = TerrainStampCommands.PointOf(river, 1);
         Assert.Equal(TerrainStampCommands.PointOf(road, 1).Y, middle.Y, 0.05f);
         Assert.Equal(middle.Y - 4f, GroundAt(32, 37), 0.05f);
+        Assert.Equal((true, 12f), (road.ClearTrees, road.ClearTreesWidth));
+        Assert.Equal((true, 16f), (river.ClearTrees, river.ClearTreesWidth));
+    }
+
+    [Fact]
+    public void Bake_TreeClearingPath_RemovesBaseTrees_AndUndoRedoRestoresThem()
+    {
+        _data.AddTrees([
+            new TreeInstance { Position = new Float2(32f / 64f, 32f / 64f) },
+            new TreeInstance { Position = new Float2(32f / 64f, 52f / 64f) },
+        ]);
+        TerrainSplineStamp road = AddPath(TerrainStampPreset.Road);
+        road.AffectHeight = road.PaintLayer = road.ClearDetails = false;
+        road.ClearTrees = true;
+        road.ClearTreesWidth = 12f;
+        Guid id = road.Identifier;
+        EndStep();
+
+        Assert.True(TerrainStampCommands.Bake(_terrain, road));
+        EndStep();
+        Assert.Empty(Order());
+        Assert.Single(_data.Trees);
+        Assert.Equal(52f / 64f, _data.Trees[0].Position.Y, 3);
+
+        Undo.PerformUndo();
+        TerrainSplineStamp? restored = Scene.Main.FindObject<TerrainSplineStamp>(id);
+        Assert.NotNull(restored);
+        Assert.True(restored.Enabled);
+        Assert.Equal(2, _data.Trees.Count);
+        _terrain.SyncStamps(loadImages: false, bakeOcclusion: false);
+        Prowl.Graphite.Rendering.TerrainData? ground = _terrain.EffectiveTerrain;
+        Assert.NotNull(ground);
+        Assert.Single(ground.Trees);
+
+        Undo.PerformRedo();
+        Assert.Empty(Order());
+        Assert.Single(_data.Trees);
+    }
+
+    [Fact]
+    public void SplineTrees_CoversBannerHoverAndPreview_MatchDetailsPattern()
+    {
+        using IDisposable font = UseFont(), grid = UsePropertyGrid(), theme = EditorTheme.PushOrigami();
+        TerrainSplineStamp road = AddPath(TerrainStampPreset.Road);
+        road.AffectHeight = road.PaintLayer = road.ClearDetails = false;
+        Assert.True(TerrainStampGUI.Covers(road, TerrainTab.Trees));
+        road.ClearTreesWidth = 0f;
+        Assert.False(TerrainStampGUI.Covers(road, TerrainTab.Trees));
+        road.ClearTreesWidth = 12f;
+        road.ClearTrees = false;
+        Assert.False(TerrainStampGUI.Covers(road, TerrainTab.Trees));
+        road.ClearTrees = true;
+
+        Paper inspector = new(new NullRenderer(), 500, 2000, new FontAtlasSettings());
+        Draw(inspector, new TerrainStampEditor(), road);
+        PointAt(inspector, "Clear Trees");
+        Draw(inspector, new TerrainStampEditor(), road);
+        Assert.Equal((road.Identifier, TerrainTab.Trees), TerrainStampGUI.HoveredPart);
+
+        using Viewport view = new(road.GameObject);
+        SceneDrawList draw = new();
+        TerrainStampPreview preview = new();
+        Canvas canvas = new(new NullRenderer(), new FontAtlasSettings());
+        // Draws tree-clear side lines when AffectHeight is off, zero allocations once warm
+        long before = 0;
+        for (int frame = 0; frame < 20; frame++)
+        {
+            if (frame == 10)
+                before = GC.GetAllocatedBytesForCurrentThread();
+            view.Begin(draw);
+            preview.Begin();
+            preview.Draw(draw, _terrain, road, road.Transform.Position);
+        }
+        Assert.Equal(0, GC.GetAllocatedBytesForCurrentThread() - before);
+
+        // When AffectHeight is off, ClearTrees adds side lines beyond the centerline
+        road.ClearTrees = false;
+        int centerlineOnly = DrawVertices(hovered: false);
+        road.ClearTrees = true;
+        int withClearLines = DrawVertices(hovered: false);
+        Assert.True(withClearLines > centerlineOnly, $"expected clear lines ({withClearLines}) > centerline ({centerlineOnly})");
+
+        // When AffectHeight is on and Trees is hovered, preview also draws the extra tree-clear lines
+        road.AffectHeight = true;
+        int withoutHover = DrawVertices(hovered: false);
+        int withHover = DrawVertices(hovered: true);
+        Assert.True(withHover > withoutHover, $"expected hover preview ({withHover}) > base ({withoutHover})");
+
+        int DrawVertices(bool hovered)
+        {
+            if (hovered)
+                PointAt(inspector, "Clear Trees");
+            else
+                inspector.SetPointerPosition(-100f, -100f);
+            Draw(inspector, new TerrainStampEditor(), road);
+            view.Begin(draw);
+            preview.Begin();
+            preview.Draw(draw, _terrain, road, road.Transform.Position);
+            canvas.ResetState();
+            draw.Replay(canvas);
+            return canvas.Vertices.Length;
+        }
     }
 
     /// <summary>No height of its own puts a point of a path scaled flat on the ground, so every point edit leaves it as it is.</summary>
@@ -1916,6 +2028,7 @@ public class TerrainStampCommandsTests : EditorTestHarness
         path.BankFalloff = 0f;
         path.PaintLayer = false;
         path.ClearDetails = false;
+        path.ClearTrees = false;
         path.Points.Clear();
         foreach (float x in (float[])[0f, 10000f, 9000f, 0f])
             path.Points.Add(new TerrainSplinePoint { LocalPosition = new Float3(x, 0f, x == 9000f ? 20f : 0f) });
